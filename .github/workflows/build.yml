@@ -21,10 +21,20 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: gradle assembleDebug
+      - name: Тесты и сборка
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/key.p12"
+            KEYSTORE_FILE="$RUNNER_TEMP/key.p12" gradle :core:test :app:assembleRelease
+          else
+            gradle :core:test :app:assembleDebug
+          fi
 
       - name: Сохранить готовый APK
         uses: actions/upload-artifact@v4
         with:
           name: Vorlix-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/*/*.apk
