@@ -2,6 +2,7 @@ package vorlix.app
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -104,7 +105,8 @@ import vorlix.core.*
 @Composable fun Home(app: MainActivity, vault: Vault, change: () -> Unit, edit: (Entry) -> Unit) {
     var query by remember { mutableStateOf("") }
     val all = vault.entries.filter { !it.deleted }
-    val found = all.filter { "${it.title} ${it.login} ${it.url} ${it.category}".contains(query, true) }
+    var filter by remember { mutableStateOf("Все") }
+    val found = all.filter { filter == "Все" || (filter == "★" && it.favorite) || it.category == filter }.filter { "${it.title} ${it.login} ${it.url} ${it.category}".contains(query, true) }
         .sortedWith(compareByDescending<Entry> { it.favorite }.thenBy { it.title.lowercase() })
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row { Text("Паролей: ${all.size}", Modifier.weight(1f), fontSize = 24.sp); TextButton(app::lock) { Text("Заблокировать") } }
@@ -113,6 +115,11 @@ import vorlix.core.*
             TextButton(change) { Text("Сменить пароль") }
         }
         Field("Поиск", query) { query = it; app.touch() }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            (listOf("Все", "★") + all.map { it.category }.distinct()).forEach {
+                FilterChip(filter == it, { filter = it }, { Text(it) })
+            }
+        }
         Button({ edit(Entry(title = "", password = "")) }, Modifier.fillMaxWidth()) { Text("Добавить пароль") }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(found, key = { it.id }) { e ->
@@ -145,6 +152,12 @@ import vorlix.core.*
         Field("Категория", e.category) { set(e.copy(category = it)) }
         Field("Заметки", e.notes) { set(e.copy(notes = it)) }
         Row { Checkbox(e.favorite, { set(e.copy(favorite = it)) }); Text("Избранное", Modifier.padding(top = 12.dp)) }
+        if (e.history.isNotEmpty()) Text("История паролей")
+        e.history.asReversed().forEach { v ->
+            TextButton({ set(e.copy(password = v.password)) }) {
+                Text("Вернуть версию от " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(v.changedAt)))
+            }
+        }
         Button({ if (app.save(vault.upsert(e, System.currentTimeMillis()))) close() }, Modifier.fillMaxWidth(),
             enabled = e.title.isNotBlank() && e.password.isNotEmpty()) { Text("Сохранить") }
         TextButton(close) { Text("Отмена") }
