@@ -12,6 +12,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -26,7 +33,7 @@ import vorlix.core.*
     if (vault == null) { editing = null; changing = false; Unlock(app); return }
     if (changing) { ChangePassword(app) { changing = false }; return }
     val current = editing
-    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
+    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
         if (current != null) Editor(app, vault, current) { editing = null }
         else Home(app, vault, { changing = true }) { editing = it }
     }
@@ -35,7 +42,7 @@ import vorlix.core.*
 @Composable fun Field(label: String, value: String, secret: Boolean = false, onChange: (String) -> Unit) {
     var shown by remember { mutableStateOf(false) }
     OutlinedTextField(
-        value, onChange, Modifier.fillMaxWidth(), label = { Text(label) },
+        value, onChange, Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp), label = { Text(label) },
         visualTransformation = if (secret && !shown) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = if (secret) KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false) else KeyboardOptions.Default,
         trailingIcon = if (secret) ({ TextButton({ shown = !shown }) { Text(if (shown) "🙈" else "👁") } }) else null,
@@ -55,9 +62,10 @@ import vorlix.core.*
     val valid = (!forgot || key.isNotBlank()) &&
         if (setting) password.length >= 10 && password == repeat else password.isNotEmpty()
     Page {
-        Spacer(Modifier.height(48.dp))
-        Text("VORLIX", fontSize = 40.sp)
-        Text("Your Private Digital Vault")
+        Spacer(Modifier.height(32.dp))
+        Avatar("V", 88)
+        Text("VORLIX", fontSize = 18.sp, letterSpacing = 6.sp, color = MaterialTheme.colorScheme.primary)
+        Text("Ваши пароли\nпод надёжной\nзащитой", fontSize = 40.sp, lineHeight = 46.sp, fontWeight = FontWeight.SemiBold)
         if (forgot) Field("Ключ восстановления", key) { key = it }
         Field(if (setting) "Новый мастер-пароль" else "Мастер-пароль", password, true) { password = it }
         if (setting) {
@@ -102,38 +110,93 @@ import vorlix.core.*
     }
 }
 
+@Composable fun Avatar(title: String, size: Int = 46) = Box(
+    Modifier.size(size.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
+    contentAlignment = Alignment.Center,
+) { Text(title.take(1).uppercase(), fontSize = (size / 2).sp, fontWeight = FontWeight.Bold) }
+
+@Composable fun Tile(onClick: () -> Unit, content: @Composable RowScope.() -> Unit) = Row(
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+        .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.07f))
+        .clickable(onClick = onClick).padding(14.dp),
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+    verticalAlignment = Alignment.CenterVertically, content = content)
+
+@Composable fun Item(app: MainActivity, e: Entry, note: String?, edit: (Entry) -> Unit) = Tile({ edit(e) }) {
+    Avatar(e.title)
+    Column(Modifier.weight(1f)) {
+        Text((if (e.favorite) "★ " else "") + e.title, fontSize = 17.sp, maxLines = 1)
+        Text(e.login, fontSize = 13.sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (note != null) Text(note, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+    }
+    TextButton({ app.copy(e.password) }) { Text("⧉", fontSize = 22.sp) }
+}
+
 @Composable fun Home(app: MainActivity, vault: Vault, change: () -> Unit, edit: (Entry) -> Unit) {
+    var tab by rememberSaveable { mutableStateOf(0) }
     var query by remember { mutableStateOf("") }
-    val all = vault.entries.filter { !it.deleted }
     var filter by remember { mutableStateOf("Все") }
-    val found = all.filter { filter == "Все" || (filter == "★" && it.favorite) || it.category == filter }.filter { "${it.title} ${it.login} ${it.url} ${it.category}".contains(query, true) }
-        .sortedWith(compareByDescending<Entry> { it.favorite }.thenBy { it.title.lowercase() })
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row { Text("Паролей: ${all.size}", Modifier.weight(1f), fontSize = 24.sp); TextButton(app::lock) { Text("Заблокировать") } }
-        Row {
-            TextButton(app::exportBackup) { Text("Резервная копия") }
-            TextButton(change) { Text("Сменить пароль") }
-        }
-        Field("Поиск", query) { query = it; app.touch() }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            (listOf("Все", "★") + all.map { it.category }.distinct()).forEach {
-                FilterChip(filter == it, { filter = it }, { Text(it) })
+    var byName by rememberSaveable { mutableStateOf(false) }
+    val all = vault.entries.filter { !it.deleted }
+    val problems = issues(all)
+    Scaffold(
+        floatingActionButton = { if (tab == 0) FloatingActionButton({ edit(Entry(title = "", password = "")) }) { Text("+", fontSize = 28.sp) } },
+        bottomBar = {
+            NavigationBar {
+                listOf("🔐" to "Сейф", "🛡" to "Проверка", "⚙" to "Настройки").forEachIndexed { i, (icon, name) ->
+                    NavigationBarItem(tab == i, { tab = i; app.touch() }, { Text(icon, fontSize = 20.sp) }, label = { Text(name) })
+                }
             }
-        }
-        Button({ edit(Entry(title = "", password = "")) }, Modifier.fillMaxWidth()) { Text("Добавить пароль") }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(found, key = { it.id }) { e ->
-                Card(Modifier.fillMaxWidth().clickable { edit(e) }) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text((if (e.favorite) "★ " else "") + e.title, fontSize = 18.sp)
-                        Text(e.login)
-                        Row {
-                            TextButton({ app.copy(e.login) }) { Text("Логин") }
-                            TextButton({ app.copy(e.password) }) { Text("Копировать пароль") }
+        },
+    ) { pad ->
+        LazyColumn(Modifier.fillMaxSize().padding(pad), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item {
+                Text(listOf("Храните\nжизнь в тайне", "Здоровье\nпаролей", "Настройки")[tab],
+                    fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.SemiBold)
+            }
+            if (tab == 0) {
+                item {
+                    OutlinedTextField(query, { query = it; app.touch() }, Modifier.fillMaxWidth(),
+                        placeholder = { Text("Поиск среди ${all.size}") }, singleLine = true, shape = CircleShape)
+                }
+                item {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        (listOf("Все", "★") + all.map { it.category }.distinct()).forEach {
+                            FilterChip(filter == it, { filter = it }, { Text(it) }, shape = CircleShape)
                         }
                     }
                 }
+                val found = all.filter { filter == "Все" || (filter == "★" && it.favorite) || it.category == filter }
+                    .filter { "${it.title} ${it.login} ${it.url}".contains(query, true) }
+                    .sortedBy { if (byName) it.title.lowercase() else "%019d".format(Long.MAX_VALUE - it.updated) }
+                item { TextButton({ byName = !byName }) { Text(if (byName) "Сортировка: по алфавиту" else "Сортировка: по изменению") } }
+                if (found.isEmpty()) item { Text("Пока пусто. Нажмите +, чтобы добавить пароль.") }
+                items(found, key = { it.id }) { Item(app, it, problems[it.id], edit) }
+            } else if (tab == 1) {
+                val good = all.size - problems.size
+                item {
+                    Text(if (all.isEmpty()) "Нет записей" else "Надёжных: $good из ${all.size}")
+                    LinearProgressIndicator({ if (all.isEmpty()) 0f else good.toFloat() / all.size },
+                        Modifier.fillMaxWidth().padding(top = 8.dp).height(14.dp))
+                }
+                items(all.filter { it.id in problems }, key = { it.id }) { Item(app, it, problems[it.id], edit) }
+            } else {
+                item {
+                    Text("Тема")
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        themes.forEachIndexed { i, t -> FilterChip(app.theme == i, { app.chooseTheme(i) }, { Text(t.name) }) }
+                    }
+                }
+                item { Tile(app::exportBackup) { Text("💾  Резервная копия") } }
+                item { Tile(change) { Text("🔑  Сменить мастер-пароль") } }
+                item { Tile(app::lock) { Text("🔒  Заблокировать") } }
+                item { Text("Журнал за 30 дней") }
+                items(vault.events.asReversed().take(100)) {
+                    Text(it.type + " · " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it.at)), fontSize = 13.sp)
+                }
+                item { Text("VORLIX 0.6.0", fontSize = 12.sp) }
             }
+            item { Spacer(Modifier.height(80.dp)) }
         }
     }
 }

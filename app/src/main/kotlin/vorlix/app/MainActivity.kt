@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.*
@@ -30,6 +31,11 @@ class MainActivity : ComponentActivity() {
     var error by mutableStateOf(""); private set
     var exists by mutableStateOf(false); private set
 
+    var theme by mutableStateOf(0); private set
+    fun chooseTheme(i: Int) {
+        theme = i
+        getSharedPreferences("ui", MODE_PRIVATE).edit().putInt("theme", theme).apply()
+    }
     var recoveryKey by mutableStateOf<String?>(null)
 
     private val exporter = registerForActivityResult(
@@ -60,11 +66,19 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         exists = file.baseFile.exists() || File(filesDir, "vault.vrlx.bak").exists()
-        val colors = darkColorScheme(
-            primary = Color(0xFFE8E8EC), onPrimary = Color(0xFF101014),
-            background = Color(0xFF101014), surface = Color(0xFF101014),
-        )
-        setContent { MaterialTheme(colorScheme = colors) { Surface { Screen(this) } } }
+        theme = getSharedPreferences("ui", MODE_PRIVATE).getInt("theme", 0).coerceIn(themes.indices)
+        setContent {
+            val t = themes[theme]
+            val bg = Color(t.background)
+            val colors = if (t.light) lightColorScheme(primary = Color(t.primary), background = bg, surface = bg)
+                else darkColorScheme(primary = Color(t.primary), background = bg, surface = bg)
+            SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = t.light; isAppearanceLightNavigationBars = t.light
+                }
+            }
+            MaterialTheme(colorScheme = colors) { Surface { Screen(this) } }
+        }
     }
 
     private class Opened(val session: VaultSession, val vault: Vault, val newKey: String?)
@@ -99,7 +113,7 @@ class MainActivity : ComponentActivity() {
                 if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) o.session.close()
                 else {
                     session?.close(); session = o.session
-                    if (o.newKey == null) { vault = o.vault; touch() }
+                    if (o.newKey == null) { vault = o.vault; save(o.vault.log("Вход")); touch() }
                     else if (save(o.vault)) { exists = true; recoveryKey = o.newKey; touch() }
                 }
             }.onFailure {
@@ -127,7 +141,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
-    fun lock() { session?.close(); session = null; vault = null }
+    fun lock() { if (session != null) vault?.let { save(it.log("Блокировка")) }; session?.close(); session = null; vault = null }
     fun touch() { handler.removeCallbacks(autoLock); handler.postDelayed(autoLock, 180_000) }
     override fun onUserInteraction() { super.onUserInteraction(); touch() }
     override fun onStop() { super.onStop(); lock() }

@@ -44,10 +44,16 @@ class State {
     var exists by mutableStateOf(file.exists())
     var lastActivity = System.currentTimeMillis()
     var copied: String? = null
+    private val themeFile = File(file.parentFile, "theme")
+    var theme by mutableStateOf(runCatching { themeFile.readText().toInt() }.getOrDefault(0).coerceIn(themes.indices))
+    fun nextTheme() {
+        theme = (theme + 1) % themes.size
+        runCatching { themeFile.parentFile.mkdirs(); themeFile.writeText(theme.toString()) }
+    }
 
     fun save(v: Vault) = runCatching { write(session!!.seal(v)); vault = v }
         .onFailure { message = "Не удалось сохранить" }.isSuccess
-    fun lock() { session?.close(); session = null; vault = null; message = "" }
+    fun lock() { if (session != null) vault?.let { save(it.log("Блокировка")) }; session?.close(); session = null; vault = null; message = "" }
     fun copy(text: String) {
         Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
         copied = text; message = "Скопировано, очистка через 30 с"
@@ -78,7 +84,10 @@ fun main() = application {
     }
     Window({ s.clearClipboard(); s.lock(); exitApplication() }, window, title = "VORLIX", icon = painterResource("icon.png"),
         onPreviewKeyEvent = { if (it.isCtrlPressed && it.key == Key.L && it.type == KeyEventType.KeyDown) { s.lock(); true } else false }) {
-        MaterialTheme(darkColorScheme(primary = Color(0xFF8B7CF6), background = Color(0xFF101014), surface = Color(0xFF101014))) {
+        val t = themes[s.theme]
+        val bg = Color(t.background)
+        MaterialTheme(if (t.light) lightColorScheme(primary = Color(t.primary), background = bg, surface = bg)
+            else darkColorScheme(primary = Color(t.primary), background = bg, surface = bg)) {
             Surface(Modifier.fillMaxSize()) {
                 val key = s.recoveryKey
                 if (key != null) Column(Modifier.padding(48.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -123,7 +132,7 @@ fun main() = application {
             busy = false; password = ""; repeat = ""
             result.onSuccess { (session, v, newKey) ->
                 s.session = session; s.lastActivity = System.currentTimeMillis()
-                if (newKey == null) s.vault = v else if (s.save(v)) { s.exists = true; s.recoveryKey = newKey }
+                if (newKey == null) { s.vault = v; s.save(v.log("Вход")) } else if (s.save(v)) { s.exists = true; s.recoveryKey = newKey }
             }.onFailure { fails++; s.message = "Неверные данные или файл повреждён" }
         }
     }
@@ -151,6 +160,14 @@ fun main() = application {
     var filter by remember { mutableStateOf("Все") }
     var selected by remember { mutableStateOf<Entry?>(null) }
     val all = vault.entries.filter { !it.deleted }
+    var changing by remember { mutableStateOf(false) }
+    var journal by remember { mutableStateOf(false) }
+    if (changing) ChangePassword(s) { changing = false }
+    if (journal) AlertDialog({ journal = false }, title = { Text("Журнал за 30 дней") },
+        text = { LazyColumn { items(vault.events.asReversed()) {
+            Text(it.type + " · " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it.at)))
+        } } },
+        confirmButton = { TextButton({ journal = false }) { Text("Закрыть") } })
     Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(Modifier.width(200.dp)) {
             Text("VORLIX", fontSize = 26.sp)
@@ -162,6 +179,9 @@ fun main() = application {
             TextButton({ choose(true)?.let { f ->
                 runCatching { file.copyTo(f, true) }.onSuccess { s.message = "Копия сохранена" }.onFailure { s.message = "Ошибка копии" }
             } }) { Text("Резервная копия") }
+            TextButton({ journal = true }) { Text("Журнал") }
+            TextButton({ changing = true }) { Text("Сменить пароль") }
+            TextButton(s::nextTheme) { Text("Тема: ${themes[s.theme].name}") }
             TextButton(s::lock) { Text("Заблокировать (Ctrl+L)") }
             Text(s.message, fontSize = 12.sp)
         }
@@ -172,13 +192,50 @@ fun main() = application {
                 items(all.filter { (filter == "Все" || (filter == "Избранное" && it.favorite) || it.category == filter) &&
                     "${it.title} ${it.login} ${it.url}".contains(query, true) }.sortedBy { it.title.lowercase() }, key = { it.id }) {
                     Card(Modifier.fillMaxWidth().clickable { selected = it }) {
-                        Column(Modifier.padding(12.dp)) { Text(it.title); Text(it.login, fontSize = 12.sp) }
+                        Column(Modifier.padding(12.dp)) { Text(it.title); Text(it.login, fontSize = 12.sp)
+                            issues(all)[it.id]?.let { w -> Text("⚠ $w", color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+                        }
                     }
                 }
             }
         }
         selected?.let { start -> key(start.id) { Editor(s, start, Modifier.weight(1f)) { selected = null } } }
     }
+}
+
+@Composable fun ChangePassword(s: State, close: () -> Unit) {
+    var old by remember { mutableStateOf("") }
+    var new by remember { mutableStateOf("") }
+    var repeat by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    AlertDialog(close, title = { Text("Смена мастер-пароля") },
+        text = { Column {
+            Field("Текущий пароль", old, true) { old = it }
+            Field("Новый, от 10 символов", new, true) { new = it }
+            Field("Повторите новый", repeat, true) { repeat = it }
+            Text(error)
+        } },
+        confirmButton = { TextButton({
+            busy = true
+            scope.launch {
+                val result = withContext(Dispatchers.Default) { runCatching {
+                    VaultSession.open(file.readBytes(), old.toCharArray()).first.close()
+                    VaultSession.create(new.toCharArray())
+                } }
+                busy = false
+                result.onSuccess { (session, key) ->
+                    val v = s.vault
+                    if (v != null) {
+                        s.session?.close(); s.session = session
+                        if (s.save(v)) s.recoveryKey = key
+                    } else session.close()
+                    close()
+                }.onFailure { delay(2000); error = "Неверный пароль" }
+            }
+        }, enabled = !busy && new.length >= 10 && new == repeat) { Text("Сменить") } },
+        dismissButton = { TextButton(close) { Text("Отмена") } })
 }
 
 @Composable fun Editor(s: State, start: Entry, modifier: Modifier, close: () -> Unit) {

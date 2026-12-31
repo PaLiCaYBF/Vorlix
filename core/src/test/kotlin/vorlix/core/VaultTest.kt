@@ -18,6 +18,16 @@ class VaultTest {
         val other = VaultSession.create("x".toCharArray(), 8192, 1).second
         assertFails { VaultSession.openWithRecovery(data, other) }
     }
+    @Test fun journalKeeps30Days() {
+        val v = vault.log("Вход", 0).log("Вход", 31L * 86_400_000)
+        assertEquals(1, v.events.size)
+        assertEquals(1, v.upsert(vault.entries[0], 5).events.size)
+    }
+    @Test fun health() {
+        val list = listOf(Entry(id = "a", title = "a", password = "abc"), Entry(id = "b", title = "b", password = "abc"))
+        assertEquals("слабый, повторяется", issues(list)["a"])
+        assertFalse(isWeak("Long-Password-2026"))
+    }
     @Test fun wrongPassword() {
         val data = session().seal(vault)
         assertFails { VaultSession.open(data, "wrong".toCharArray()) }
