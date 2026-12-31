@@ -9,8 +9,8 @@ val themes = listOf(
 )
 
 fun isWeak(p: String) = p.length < 12 ||
-    listOf<(Char) -> Boolean>(Char::isLowerCase, Char::isUpperCase, Char::isDigit, { !it.isLetterOrDigit() })
-        .count { p.any(it) } < 3
+    listOf<(Char) -> Boolean>(Char::isLowerCase, Char::isUpperCase, Char::isDigit, { ch -> !ch.isLetterOrDigit() })
+        .count { fn -> p.any(fn) } < 3
 
 /** Локальная проверка: замечания по id записи. */
 fun issues(entries: List<Entry>): Map<String, String> {
