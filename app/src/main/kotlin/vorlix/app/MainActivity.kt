@@ -57,6 +57,33 @@ class MainActivity : ComponentActivity() {
     fun exportBackup() = exporter.launch("vorlix-backup.vrlx")
     fun importBackup() = importer.launch(arrayOf("*/*"))
 
+    var pending by mutableStateOf<ByteArray?>(null)
+    var beforeSync by mutableStateOf<Vault?>(null); private set
+    private val syncPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) runCatching {
+            val data = contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+            require(VaultSession.isVault(data))
+            pending = data
+        }.onSuccess { toast("Откройте хранилище, чтобы объединить") }.onFailure { toast("Это не файл VORLIX") }
+    }
+    fun pickSync() = syncPicker.launch(arrayOf("*/*"))
+    fun undoSync() { beforeSync?.let { if (save(it)) beforeSync = null } }
+    fun applySync(password: String) {
+        val data = pending ?: return
+        busy = true; error = ""
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.Default) { runCatching {
+                val (s, other) = VaultSession.open(data, password.toCharArray())
+                s.close(); other
+            } }
+            busy = false
+            result.onSuccess { other ->
+                val mine = vault ?: return@onSuccess
+                if (save(mine.merge(other))) { beforeSync = mine; pending = null; toast("Объединено") }
+            }.onFailure { error = "Неверный пароль этого файла" }
+        }
+    }
+
     private fun write(data: ByteArray) {
         val out = file.startWrite()
         try { out.write(data); file.finishWrite(out) }
@@ -142,7 +169,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
-    fun lock() { if (session != null) vault?.let { save(it.log("Блокировка")) }; session?.close(); session = null; vault = null }
+    fun lock() { if (session != null) vault?.let { save(it.log("Блокировка")) }; session?.close(); session = null; vault = null; beforeSync = null }
     fun touch() { handler.removeCallbacks(autoLock); handler.postDelayed(autoLock, 180_000) }
     override fun onUserInteraction() { super.onUserInteraction(); touch() }
     override fun onStop() { super.onStop(); lock() }

@@ -1,7 +1,15 @@
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -137,7 +145,7 @@ fun main() = application {
         }
     }
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.width(380.dp).align(androidx.compose.ui.Alignment.Center), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.width(380.dp).align(Alignment.Center), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("VORLIX", fontSize = 40.sp)
             Text("Your Private Digital Vault")
             if (forgot) Field("Ключ восстановления", key) { key = it }
@@ -160,6 +168,23 @@ fun main() = application {
     var filter by remember { mutableStateOf("Все") }
     var selected by remember { mutableStateOf<Entry?>(null) }
     val all = vault.entries.filter { !it.deleted }
+    var incoming by remember { mutableStateOf<ByteArray?>(null) }
+    incoming?.let { data ->
+        var password by remember { mutableStateOf("") }
+        var error by remember { mutableStateOf("") }
+        AlertDialog({ incoming = null }, title = { Text("Объединить с файлом") },
+            text = { Column { Field("Мастер-пароль этого файла", password, true) { password = it }; Text(error) } },
+            confirmButton = { TextButton({
+                runCatching {
+                    val (session, other) = VaultSession.open(data, password.toCharArray())
+                    session.close()
+                    file.copyTo(File(file.path + ".before-sync"), true)
+                    check(s.save(s.vault!!.merge(other)))
+                }.onSuccess { incoming = null; selected = null; s.message = "Объединено" }
+                    .onFailure { error = "Неверный пароль или ошибка файла" }
+            }) { Text("Объединить") } },
+            dismissButton = { TextButton({ incoming = null }) { Text("Отмена") } })
+    }
     var changing by remember { mutableStateOf(false) }
     var journal by remember { mutableStateOf(false) }
     if (changing) ChangePassword(s) { changing = false }
@@ -168,40 +193,68 @@ fun main() = application {
             Text(it.type + " · " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it.at)))
         } } },
         confirmButton = { TextButton({ journal = false }) { Text("Закрыть") } })
-    Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Column(Modifier.width(200.dp)) {
-            Text("VORLIX", fontSize = 26.sp)
-            Text("Паролей: ${all.size}")
+    val problems = issues(all)
+    val panel = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.05f)
+    val shown = all.filter { (filter == "Все" || (filter == "Избранное" && it.favorite) || it.category == filter) &&
+        "${it.title} ${it.login} ${it.url} ${it.notes}".contains(query, true) }.sortedByDescending { it.updated }
+
+    Row(Modifier.fillMaxSize()) {
+        Column(Modifier.width(220.dp).fillMaxHeight().background(panel).padding(12.dp).verticalScroll(rememberScrollState())) {
+            Text("▮▮ VORLIX", fontSize = 22.sp, modifier = Modifier.padding(8.dp))
             (listOf("Все", "Избранное") + all.map { it.category }.distinct()).forEach {
-                TextButton({ filter = it }) { Text(if (filter == it) "● $it" else it) }
+                Side(it, filter == it) { filter = it }
             }
-            Spacer(Modifier.weight(1f))
-            TextButton({ choose(true)?.let { f ->
+            HorizontalDivider(Modifier.padding(vertical = 10.dp))
+            Side("Резервная копия") { choose(true)?.let { f ->
                 runCatching { file.copyTo(f, true) }.onSuccess { s.message = "Копия сохранена" }.onFailure { s.message = "Ошибка копии" }
-            } }) { Text("Резервная копия") }
-            TextButton({ journal = true }) { Text("Журнал") }
-            TextButton({ changing = true }) { Text("Сменить пароль") }
-            TextButton(s::nextTheme) { Text("Тема: ${themes[s.theme].name}") }
-            TextButton(s::lock) { Text("Заблокировать (Ctrl+L)") }
-            Text(s.message, fontSize = 12.sp)
+            } }
+            Side("Объединить с файлом") { choose(false)?.let { f ->
+                runCatching { f.readBytes().also { require(VaultSession.isVault(it)) } }
+                    .onSuccess { incoming = it }.onFailure { s.message = "Это не файл VORLIX" }
+            } }
+            Side("Журнал") { journal = true }
+            Side("Сменить пароль") { changing = true }
+            Side("Тема: ${themes[s.theme].name}") { s.nextTheme() }
+            Side("Заблокировать  Ctrl+L") { s.lock() }
+            Text(s.message, fontSize = 12.sp, modifier = Modifier.padding(8.dp))
         }
-        Column(Modifier.width(300.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Field("Поиск", query) { query = it }
-            Button({ selected = Entry(title = "", password = "") }, Modifier.fillMaxWidth()) { Text("Добавить пароль") }
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(all.filter { (filter == "Все" || (filter == "Избранное" && it.favorite) || it.category == filter) &&
-                    "${it.title} ${it.login} ${it.url}".contains(query, true) }.sortedBy { it.title.lowercase() }, key = { it.id }) {
-                    Card(Modifier.fillMaxWidth().clickable { selected = it }) {
-                        Column(Modifier.padding(12.dp)) { Text(it.title); Text(it.login, fontSize = 12.sp)
-                            issues(all)[it.id]?.let { w -> Text("⚠ $w", color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+        Column(Modifier.weight(1f).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(query, { query = it }, Modifier.weight(1f), singleLine = true,
+                    placeholder = { Text("Название, логин, адрес, заметка") }, shape = RoundedCornerShape(12.dp))
+                Button({ selected = Entry(title = "", password = "") }) { Text("+ Добавить") }
+            }
+            Text("$filter · ${shown.size}", fontSize = 20.sp)
+            LazyVerticalGrid(GridCells.Adaptive(220.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(shown, key = { it.id }) { e ->
+                    Column(Modifier.clip(RoundedCornerShape(12.dp)).background(panel).clickable { selected = e }.padding(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                                contentAlignment = Alignment.Center) { Text(e.title.take(1).uppercase()) }
+                            Text(e.title, Modifier.weight(1f).padding(start = 8.dp), maxLines = 1)
+                            Text(if (e.favorite) "★" else "")
                         }
+                        Text(e.login, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(top = 8.dp))
+                        Text(problems[e.id]?.let { "⚠ $it" } ?: e.category, fontSize = 12.sp, maxLines = 1)
+                        TextButton({ s.copy(e.password) }) { Text("Копировать пароль") }
                     }
                 }
             }
         }
-        selected?.let { start -> key(start.id) { Editor(s, start, Modifier.weight(1f)) { selected = null } } }
+        selected?.let { start -> key(start.id) {
+            Column(Modifier.width(380.dp).fillMaxHeight().background(panel).padding(12.dp)) {
+                TextButton({ selected = null }) { Text("✕ Закрыть") }
+                Editor(s, start, Modifier.fillMaxWidth().weight(1f)) { selected = null }
+            }
+        } }
     }
 }
+
+@Composable fun Side(label: String, active: Boolean = false, onClick: () -> Unit) = Text(
+    label, Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+        .background(if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else Color.Transparent)
+        .clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 9.dp))
 
 @Composable fun ChangePassword(s: State, close: () -> Unit) {
     var old by remember { mutableStateOf("") }

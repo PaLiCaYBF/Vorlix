@@ -23,6 +23,15 @@ class VaultTest {
         assertEquals(1, v.events.size)
         assertEquals(1, v.upsert(vault.entries[0], 5).events.size)
     }
+    @Test fun mergeKeepsBothPasswords() {
+        val phone = vault.upsert(vault.entries[0].copy(password = "phone"), 2)
+        val pc = vault.upsert(vault.entries[0].copy(password = "pc"), 3)
+        for (m in listOf(phone.merge(pc), pc.merge(phone))) {
+            assertEquals("pc", m.entries.single().password)
+            assertTrue(m.entries[0].history.any { it.password == "phone" })
+        }
+        assertTrue(phone.merge(vault.delete("1", 4)).entries[0].deleted)
+    }
     @Test fun health() {
         val list = listOf(Entry(id = "a", title = "a", password = "abc"), Entry(id = "b", title = "b", password = "abc"))
         assertEquals("слабый, повторяется", issues(list)["a"])

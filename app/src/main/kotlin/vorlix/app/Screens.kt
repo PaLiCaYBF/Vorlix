@@ -139,6 +139,19 @@ import vorlix.core.*
     var byName by rememberSaveable { mutableStateOf(false) }
     val all = vault.entries.filter { !it.deleted }
     val problems = issues(all)
+    if (app.pending != null) {
+        var password by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { app.pending = null },
+            title = { Text("Объединить с файлом") },
+            text = { Column {
+                Field("Мастер-пароль этого файла", password, true) { password = it; app.touch() }
+                Text(app.error, color = MaterialTheme.colorScheme.error)
+            } },
+            confirmButton = { TextButton({ app.applySync(password) }, enabled = !app.busy && password.isNotEmpty()) { Text("Объединить") } },
+            dismissButton = { TextButton({ app.pending = null }) { Text("Отмена") } },
+        )
+    }
     Scaffold(
         floatingActionButton = { if (tab == 0) FloatingActionButton({ edit(Entry(title = "", password = "")) }) { Text("+", fontSize = 28.sp) } },
         bottomBar = {
@@ -188,13 +201,15 @@ import vorlix.core.*
                     }
                 }
                 item { Tile(app::exportBackup) { Text("💾  Резервная копия") } }
+                item { Tile(app::pickSync) { Text("🔄  Объединить с файлом") } }
+                if (app.beforeSync != null) item { Tile(app::undoSync) { Text("↩  Отменить объединение") } }
                 item { Tile(change) { Text("🔑  Сменить мастер-пароль") } }
                 item { Tile(app::lock) { Text("🔒  Заблокировать") } }
                 item { Text("Журнал за 30 дней") }
                 items(vault.events.asReversed().take(100)) {
                     Text(it.type + " · " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it.at)), fontSize = 13.sp)
                 }
-                item { Text("VORLIX 0.6.0", fontSize = 12.sp) }
+                item { Text("VORLIX 0.7.0", fontSize = 12.sp) }
             }
             item { Spacer(Modifier.height(80.dp)) }
         }

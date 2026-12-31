@@ -16,6 +16,20 @@ import java.util.UUID
 @Serializable data class Event(val type: String, val at: Long)
 
 @Serializable data class Vault(val entries: List<Entry> = emptyList(), val events: List<Event> = emptyList()) {
+    /** Новая правка побеждает, другой пароль уходит в историю. */
+    fun merge(other: Vault): Vault {
+        val map = entries.associateBy { it.id }.toMutableMap()
+        for (e in other.entries) {
+            val mine = map[e.id]
+            if (mine == null) { map[e.id] = e; continue }
+            val (win, lose) = if (e.updated > mine.updated) e to mine else mine to e
+            val extra = if (!lose.deleted && lose.password != win.password)
+                listOf(Version(lose.password, lose.updated)) else emptyList()
+            map[e.id] = if (win.deleted) win else
+                win.copy(history = (win.history + lose.history + extra).distinct().sortedBy { it.changedAt })
+        }
+        return Vault(map.values.toList(), (events + other.events).distinct().sortedBy { it.at })
+    }
     /** Журнал хранится 30 дней внутри зашифрованного файла. */
     fun log(type: String, now: Long = System.currentTimeMillis()) =
         copy(events = events.filter { now - it.at < 30L * 86_400_000 } + Event(type, now))
